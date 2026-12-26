@@ -1,0 +1,21 @@
+# The workflow publishes this folder to GHCR, and Flux in the homelab cluster applies it.
+# The namespace and the deploy keys are in the homelab repository.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: qq
+resources:
+  - stateful.yaml
+  - service.yaml
+  - ingress.yaml
+configMapGenerator:
+  - name: qq
+    files:
+      - config.yaml
+  - name: git-sync
+    files:
+      - sync.sh
+      - known_hosts
+      - passwd
+images:
+  - name: ghcr.io/mbrt/qq
+    newTag: set-by-the-workflow
