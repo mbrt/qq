@@ -1,0 +1,18 @@
+# The workflow publishes this folder to GHCR, and Flux applies it. The configuration of the cluster
+# adds the namespace, the ingress, the directories, and the sidecars that sync them.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: qq
+resources:
+  - stateful.yaml
+  - service.yaml
+configMapGenerator:
+  - name: qq
+    files:
+      - config.yaml
+  - name: git-sync
+    files:
+      - sync.sh
+images:
+  - name: ghcr.io/mbrt/qq
+    newTag: set-by-the-workflow

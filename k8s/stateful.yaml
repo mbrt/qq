@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: qq
+  namespace: qq
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: qq
+  serviceName: qq
+  # Only one process can open the index.
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: qq
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: qq
+          image: ghcr.io/mbrt/qq
+          ports:
+            - containerPort: 8080
+              name: web
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The server starts after the first indexing, which can take a minute.
+          startupProbe:
+            httpGet: &check
+              path: /health
+              port: web
+            periodSeconds: 3
+            failureThreshold: 200
+          readinessProbe:
+            httpGet: *check
+            periodSeconds: 30
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: *check
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/qq
+      volumes:
+        - name: config
+          configMap:
+            name: qq
+        # For the sidecars that the cluster adds. See docs/design.md.
+        - name: git-sync
+          configMap:
+            name: git-sync
+  # The index and the clones. Both can be rebuilt, so there is no backup.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi

@@ -22,6 +22,7 @@ type Document struct {
 	URL      string
 	Tags     []string
 	Updated  time.Time
+	ModTime  time.Time
 	Excerpt  string
 	Contents string
 }
@@ -45,6 +46,7 @@ func Parse(id, filename string, data []byte, mtime time.Time) Document {
 
 	doc := Document{
 		ID:       id,
+		ModTime:  mtime,
 		Contents: body,
 	}
 

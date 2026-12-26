@@ -1,10 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  workflow_call: # deploy.yml runs the same tests before it publishes
+
+permissions:
+  contents: read
 
 jobs:
   test:

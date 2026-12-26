@@ -12,13 +12,13 @@ disk.
   `qq serve` web UI for browsing and reading.
 - **Heterogeneous sources**: transparently handle markdown files with different
   frontmatter conventions (kb-style articles and Obsidian notes).
-- **Incremental indexing on restart**: detect added, removed, and changed files
-  and update the index accordingly, without requiring a full rebuild.
+- **Incremental indexing**: detect added, removed, and changed files, both at
+  startup and while the server runs, and update the index accordingly, without
+  requiring a full rebuild.
 
 ## Non-goals
 
-- Real-time file watching (planned for the future; for now, re-index on
-  restart).
+- Real-time file watching. A running server looks for changes every 5 minutes.
 - Crawling or fetching content from the web. qq only reads local files.
 - Editing or writing markdown files.
 
@@ -46,7 +46,8 @@ Output format:
 ### `qq serve`
 
 Runs the startup scan and index reconciliation, then starts an HTTP server
-(default port 8080, configurable with `--port`).
+(default port 8080, configurable with `--port`). While it runs, it
+[rescans the directories](#rescanning) every 5 minutes.
 
 Routes:
 
@@ -69,8 +70,8 @@ overridable with `--config`:
 
 ```yaml
 directories:
-  - path: ~/priv/kb/articles
-  - path: ~/priv/obsidian/content
+  - path: ~/articles
+  - path: ~/notes
 index_path: ~/.local/share/qq/index
 ```
 
@@ -92,6 +93,7 @@ type Document struct {
     URL      string    // optional, from frontmatter
     Tags     []string  // from frontmatter
     Updated  time.Time // best available timestamp
+    ModTime  time.Time // file modification time, to detect changes
     Excerpt  string    // first N characters of body text
     Contents string    // raw markdown body (after frontmatter)
 }
@@ -167,11 +169,29 @@ The indexer reconciles the scanned documents against the existing Bleve index:
 3. Compute the diff:
    - **New files** (ID not in index): add to index.
    - **Removed files** (ID in index but not on disk): delete from index.
-   - **Changed files** (file mtime newer than indexed timestamp): re-index.
+   - **Changed files** (file mtime differs from the indexed mtime): re-index.
    - **Unchanged**: skip.
-4. Apply changes in a batch.
+4. Apply the changes in batches of 100 documents, to limit the memory use.
 
 This runs synchronously before the search or server starts.
+
+### Rescanning
+
+Every 5 minutes, `qq serve` compares the path, mtime, and size of all `.md`
+files with the previous rescan. If nothing changed, it stops there and reads no
+file. Otherwise it scans and reconciles as it does at startup. If a rescan
+fails, the server keeps the current index and tries again at the next interval.
+
+### Locking against git
+
+A scan holds a shared `flock` on the `.git` directory of each repository that
+contains a configured directory. A program that updates the files under an
+exclusive `flock` on `.git` never overlaps with a scan, so qq does not index
+half an update. The lock protects only against programs that also take it. If a
+plain `git pull` overlaps with a scan, the next rescan corrects the index.
+
+qq does not create git's own `index.lock`. That file would make other git
+commands fail during a scan, and would block them if qq died.
 
 ### Bleve Field Mapping
 
@@ -184,6 +204,7 @@ This runs synchronously before the search or server starts.
 | `source`   | keyword    | yes     | yes    |
 | `author`   | text       | yes     | yes    |
 | `updated`  | datetime   | yes     | yes    |
+| `mtime`    | datetime   | no      | yes    |
 | `excerpt`  | text       | no      | yes    |
 
 ## Architecture
@@ -199,6 +220,7 @@ qq/
       document.go        Document type, frontmatter parsing
     scanner/
       scanner.go         Walk directories, produce []Document
+      lock.go            Shared flock on git repositories during a scan
     index/
       index.go           Bleve wrapper: create, reconcile, search
     markdown/
@@ -229,7 +251,7 @@ qq/
                         │
           ┌─────────────┴─────────────┐
           ▼                           ▼
-   ~/priv/kb/articles        ~/priv/obsidian/content
+       ~/articles                  ~/notes
           │                           │
           └─────────┬─────────────────┘
                     ▼
@@ -255,6 +277,23 @@ qq/
                             └──▶ / ──▶ home page
 ```
 
+## Deployment
+
+Each push to `main` runs the tests and then publishes two packages to GHCR: the
+image, and the manifests in `k8s/` that use it. The manifests work on any
+cluster. Flux applies them, and the configuration of the cluster adds the rest:
+
+- the namespace `qq` and the ingress
+- the directories to index, as a patch of `config.yaml` in the ConfigMap `qq`
+- one sidecar for each notes repository, as a patch of the StatefulSet
+
+Each sidecar runs `k8s/sync.sh`, which clones the repository and then updates the clone in place
+every 5 minutes. An update in place changes the mtime of only the files that
+differ. A fresh checkout for each commit would change all of them, and qq would
+re-index every note.
+
+qq has no authentication, so expose it only on a trusted network.
+
 ## Dependencies
 
 - `github.com/blevesearch/bleve/v2` -- full-text search index
@@ -268,7 +307,6 @@ qq/
 
 ## Future Work
 
-- **File watching**: use fsnotify to re-index on file changes without restart.
 - **Additional CLI commands**: `qq list`, `qq read <path>`.
 - **Tag browsing**: dedicated tag index page in the web UI.
 - **Pagination**: paginate search results beyond the initial 20.

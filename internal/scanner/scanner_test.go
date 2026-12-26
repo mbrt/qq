@@ -66,3 +66,27 @@ func writeFile(t *testing.T, base, rel, content string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
 }
+
+func TestScanChanged(t *testing.T) {
+	dir := t.TempDir()
+	dirs := []config.Directory{{Path: dir}}
+	writeFile(t, dir, "a.md", "one")
+	writeFile(t, dir, "b.md", "two")
+
+	_, snap, err := ScanChanged(dirs, nil)
+	require.NoError(t, err)
+	_, _, err = ScanChanged(dirs, snap)
+	require.ErrorIs(t, err, ErrUnchanged)
+
+	changes := map[string]func(){
+		"edit":   func() { writeFile(t, dir, "a.md", "one more") },
+		"add":    func() { writeFile(t, dir, "sub/c.md", "three") },
+		"remove": func() { require.NoError(t, os.Remove(filepath.Join(dir, "b.md"))) },
+	}
+	for name, change := range changes {
+		change()
+		_, snap, err = ScanChanged(dirs, snap)
+		require.NoError(t, err, name)
+	}
+	assert.Len(t, snap, 2)
+}
