@@ -1,4 +1,5 @@
 directories:
   - path: /data/git/kb/articles
+  - path: /data/git/kb/books
   - path: /data/git/obsidian/content
 index_path: /data/index
