@@ -70,8 +70,8 @@ overridable with `--config`:
 
 ```yaml
 directories:
-  - path: ~/priv/kb/articles
-  - path: ~/priv/obsidian/content
+  - path: ~/articles
+  - path: ~/notes
 index_path: ~/.local/share/qq/index
 ```
 
@@ -251,7 +251,7 @@ qq/
                         │
           ┌─────────────┴─────────────┐
           ▼                           ▼
-   ~/priv/kb/articles        ~/priv/obsidian/content
+       ~/articles                  ~/notes
           │                           │
           └─────────┬─────────────────┘
                     ▼
@@ -280,12 +280,14 @@ qq/
 ## Deployment
 
 Each push to `main` runs the tests and then publishes two packages to GHCR: the
-image, and the manifests in `k8s/` that use it. Flux in the homelab cluster
-applies the manifests. The namespace, the deploy keys, and the setup steps are
-in the `homelab` repository, in `k8s/apps/base/qq`.
+image, and the manifests in `k8s/` that use it. The manifests work on any
+cluster. Flux applies them, and the configuration of the cluster adds the rest:
 
-The pod runs qq and one sidecar for each notes repository. The sidecar runs
-`k8s/sync.sh`, which clones the repository and then updates the clone in place
+- the namespace `qq` and the ingress
+- the directories to index, as a patch of `config.yaml` in the ConfigMap `qq`
+- one sidecar for each notes repository, as a patch of the StatefulSet
+
+Each sidecar runs `k8s/sync.sh`, which clones the repository and then updates the clone in place
 every 5 minutes. An update in place changes the mtime of only the files that
 differ. A fresh checkout for each commit would change all of them, and qq would
 re-index every note.

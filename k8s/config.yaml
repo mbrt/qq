@@ -1,5 +1,4 @@
+# An example. The cluster replaces it with its own directories.
 directories:
-  - path: /data/git/kb/articles
-  - path: /data/git/kb/books
-  - path: /data/git/obsidian/content
+  - path: /data/git/notes
 index_path: /data/index

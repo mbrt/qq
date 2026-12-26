@@ -16,7 +16,6 @@ spec:
         app.kubernetes.io/name: qq
     spec:
       terminationGracePeriodSeconds: 30
-      priorityClassName: serving
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -25,77 +24,17 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
-      # Sidecars: they keep running, and qq starts after both clones exist.
-      initContainers:
-        - name: sync-kb
-          image: &git-image alpine/git:v2.56.1
-          command: ["sh", "/etc/git-sync/sync.sh", "git@github.com:mbrt/kb.git", "/data/git/kb"]
-          restartPolicy: Always
-          env: &git-env
-            - name: GIT_SSH_COMMAND
-              value: >-
-                ssh -i /etc/deploy-key/key -o IdentitiesOnly=yes
-                -o UserKnownHostsFile=/etc/git-sync/known_hosts -o StrictHostKeyChecking=yes
-                -o ConnectTimeout=30 -o ServerAliveInterval=30
-          securityContext: &locked
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          startupProbe:
-            exec:
-              command: ["test", "-d", "/data/git/kb/.git"]
-            periodSeconds: 3
-            failureThreshold: 200
-          resources: &git-resources
-            requests:
-              cpu: 10m
-              memory: 32Mi
-          volumeMounts:
-            - &data-mount
-              name: data
-              mountPath: /data
-            - &tmp-mount
-              name: tmp
-              mountPath: /tmp
-            - &git-sync-mount
-              name: git-sync
-              mountPath: /etc/git-sync
-            # ssh refuses to run for a user without a passwd entry.
-            - &passwd-mount
-              name: git-sync
-              mountPath: /etc/passwd
-              subPath: passwd
-            - name: deploy-keys
-              mountPath: /etc/deploy-key/key
-              subPath: kb
-        - name: sync-obsidian
-          image: *git-image
-          command: ["sh", "/etc/git-sync/sync.sh", "git@github.com:mbrt/obsidian.git", "/data/git/obsidian"]
-          restartPolicy: Always
-          env: *git-env
-          securityContext: *locked
-          startupProbe:
-            exec:
-              command: ["test", "-d", "/data/git/obsidian/.git"]
-            periodSeconds: 3
-            failureThreshold: 200
-          resources: *git-resources
-          volumeMounts:
-            - *data-mount
-            - *tmp-mount
-            - *git-sync-mount
-            - *passwd-mount
-            - name: deploy-keys
-              mountPath: /etc/deploy-key/key
-              subPath: obsidian
       containers:
         - name: qq
           image: ghcr.io/mbrt/qq
           ports:
             - containerPort: 8080
               name: web
-          securityContext: *locked
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           # The server starts after the first indexing, which can take a minute.
           startupProbe:
             httpGet: &check
@@ -117,22 +56,20 @@ spec:
               cpu: 50m
               memory: 256Mi
           volumeMounts:
-            - *data-mount
+            - name: data
+              mountPath: /data
             - name: config
               mountPath: /etc/qq
       volumes:
-        - name: tmp
-          emptyDir: {}
         - name: config
           configMap:
             name: qq
+        # For the sidecars that the cluster adds. See docs/design.md.
+        - name: tmp
+          emptyDir: {}
         - name: git-sync
           configMap:
             name: git-sync
-        - name: deploy-keys
-          secret:
-            secretName: deploy-keys
-            defaultMode: 0400
   # The index and the clones. Both can be rebuilt, so there is no backup.
   volumeClaimTemplates:
     - metadata:
@@ -140,7 +77,6 @@ spec:
       spec:
         accessModes:
           - ReadWriteOnce
-        storageClassName: local-path
         resources:
           requests:
             storage: 5Gi
