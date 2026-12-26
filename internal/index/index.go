@@ -22,6 +22,10 @@ import (
 
 const searchMaxResults = 20
 
+// reconcileBatchSize limits the documents in one batch. Bleve analyzes a whole
+// batch in memory, so indexing everything at once can take gigabytes.
+const reconcileBatchSize = 100
+
 // Index wraps a Bleve full-text search index.
 type Index struct {
 	index bleve.Index
@@ -99,13 +103,23 @@ func (idx *Index) Reconcile(_ context.Context, docs []document.Document) (Reconc
 
 	var stats ReconcileStats
 	batch := idx.index.NewBatch()
+	flush := func(minSize int) error {
+		if batch.Size() < minSize {
+			return nil
+		}
+		if err := idx.index.Batch(batch); err != nil {
+			return fmt.Errorf("applying batch: %w", err)
+		}
+		batch.Reset()
+		return nil
+	}
 
 	// Add or update documents.
 	for id, doc := range docMap {
 		if existingSet[id] {
-			// Check if it needs updating by comparing timestamps.
-			existingTime, err := idx.getUpdatedTime(id)
-			if err == nil && !doc.Updated.After(existingTime) {
+			// Any other modification time means a change, even an older one.
+			indexed, err := idx.modTime(id)
+			if err == nil && doc.ModTime.Equal(indexed) {
 				stats.Unchanged++
 				continue
 			}
@@ -115,6 +129,9 @@ func (idx *Index) Reconcile(_ context.Context, docs []document.Document) (Reconc
 		}
 		if err := batch.Index(id, docToIndex(doc)); err != nil {
 			return stats, fmt.Errorf("indexing %q: %w", id, err)
+		}
+		if err := flush(reconcileBatchSize); err != nil {
+			return stats, err
 		}
 	}
 
@@ -126,12 +143,7 @@ func (idx *Index) Reconcile(_ context.Context, docs []document.Document) (Reconc
 		}
 	}
 
-	if batch.Size() > 0 {
-		if err := idx.index.Batch(batch); err != nil {
-			return stats, fmt.Errorf("applying batch: %w", err)
-		}
-	}
-	return stats, nil
+	return stats, flush(1)
 }
 
 // Search executes a query string search and returns results.
@@ -256,23 +268,25 @@ func (idx *Index) allIDs() ([]string, error) {
 	return ids, nil
 }
 
-func (idx *Index) getUpdatedTime(id string) (time.Time, error) {
+// modTime returns the modification time of the file when it was indexed. It is
+// zero if the document comes from an index that did not store it yet.
+func (idx *Index) modTime(id string) (time.Time, error) {
 	doc, err := idx.index.Document(id)
 	if err != nil || doc == nil {
 		return time.Time{}, fmt.Errorf("document %q not found", id)
 	}
-	var updated time.Time
+	var modTime time.Time
 	doc.VisitFields(func(f index_api.Field) {
-		if f.Name() != "updated" {
+		if f.Name() != "mtime" {
 			return
 		}
 		if df, ok := f.(index_api.DateTimeField); ok {
 			if t, _, err := df.DateTime(); err == nil {
-				updated = t
+				modTime = t
 			}
 		}
 	})
-	return updated, nil
+	return modTime, nil
 }
 
 type indexDoc struct {
@@ -284,6 +298,7 @@ type indexDoc struct {
 	Source   string    `json:"source,omitempty"`
 	Tags     []string  `json:"tags,omitempty"`
 	Updated  time.Time `json:"updated"`
+	ModTime  time.Time `json:"mtime"`
 	Excerpt  string    `json:"excerpt,omitempty"`
 	Contents string    `json:"contents"`
 }
@@ -298,6 +313,7 @@ func docToIndex(d document.Document) indexDoc {
 		Source:   d.Source,
 		Tags:     d.Tags,
 		Updated:  d.Updated,
+		ModTime:  d.ModTime,
 		Excerpt:  d.Excerpt,
 		Contents: d.Contents,
 	}
@@ -332,6 +348,10 @@ func buildMapping() mapping.IndexMapping {
 	storedOnlyKeyword.Store = true
 	storedOnlyKeyword.Index = false
 
+	storedOnlyDate := bleve.NewDateTimeFieldMapping()
+	storedOnlyDate.Store = true
+	storedOnlyDate.Index = false
+
 	docMapping := bleve.NewDocumentMapping()
 	docMapping.AddFieldMappingsAt("title", textField)
 	docMapping.AddFieldMappingsAt("path", storedOnlyKeyword)
@@ -340,6 +360,7 @@ func buildMapping() mapping.IndexMapping {
 	docMapping.AddFieldMappingsAt("source", keywordField)
 	docMapping.AddFieldMappingsAt("author", textField)
 	docMapping.AddFieldMappingsAt("updated", dateField)
+	docMapping.AddFieldMappingsAt("mtime", storedOnlyDate)
 	docMapping.AddFieldMappingsAt("url", storedOnlyKeyword)
 	docMapping.AddFieldMappingsAt("url_host", keywordField)
 	docMapping.AddFieldMappingsAt("excerpt", storedOnlyText)

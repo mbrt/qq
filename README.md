@@ -6,7 +6,8 @@ frontend for full-text searching and reading markdown files.
 ## Features
 
 - Full-text search over local markdown files using [Bleve](https://blevesearch.com/)
-- Incremental indexing: detects added, removed, and changed files on restart
+- Incremental indexing: detects added, removed, and changed files at startup, and
+  every 5 minutes while the server runs
 - Supports both [markdowner](https://github.com/mbrt/markdowner) and Obsidian frontmatter formats
 - Web UI with search and reading experience
 - CLI search for quick terminal lookups (both human-readable and structured JSON output)

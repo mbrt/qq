@@ -2,6 +2,7 @@ package index
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -50,17 +51,39 @@ func TestReconcile_RemoveStale(t *testing.T) {
 	assert.Equal(t, 1, stats.Unchanged)
 }
 
+func TestReconcile_MultipleBatches(t *testing.T) {
+	idx := openTestIndex(t)
+	docs := make([]document.Document, 2*reconcileBatchSize+1)
+	for i := range docs {
+		docs[i] = document.Document{ID: fmt.Sprintf("%d.md", i), Contents: "alpha"}
+	}
+	stats, err := idx.Reconcile(context.Background(), docs)
+	require.NoError(t, err)
+	assert.Equal(t, len(docs), stats.Added)
+
+	res, err := idx.Search("alpha")
+	require.NoError(t, err)
+	assert.Equal(t, len(docs), res.Total)
+
+	stats, err = idx.Reconcile(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, len(docs), stats.Removed)
+	res, err = idx.Search("alpha")
+	require.NoError(t, err)
+	assert.Zero(t, res.Total)
+}
+
 func TestReconcile_UpdateChanged(t *testing.T) {
 	idx := openTestIndex(t)
 	now := time.Now()
 	docs := []document.Document{
-		{ID: "a.md", Title: "Alpha", Contents: "alpha", Updated: now},
+		{ID: "a.md", Title: "Alpha", Contents: "alpha", Updated: now, ModTime: now},
 	}
 	_, err := idx.Reconcile(context.Background(), docs)
 	require.NoError(t, err)
 
-	// Update with newer timestamp.
-	docs[0].Updated = now.Add(time.Hour)
+	// The date in the frontmatter stays the same when the text changes.
+	docs[0].ModTime = now.Add(time.Hour)
 	docs[0].Contents = "alpha updated"
 	stats, err := idx.Reconcile(context.Background(), docs)
 	require.NoError(t, err)
