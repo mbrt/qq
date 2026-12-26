@@ -13,8 +13,6 @@ configMapGenerator:
   - name: git-sync
     files:
       - sync.sh
-      - known_hosts
-      - passwd
 images:
   - name: ghcr.io/mbrt/qq
     newTag: set-by-the-workflow

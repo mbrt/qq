@@ -65,8 +65,6 @@ spec:
           configMap:
             name: qq
         # For the sidecars that the cluster adds. See docs/design.md.
-        - name: tmp
-          emptyDir: {}
         - name: git-sync
           configMap:
             name: git-sync
