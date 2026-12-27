@@ -1,11 +1,16 @@
 package serve
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -155,6 +160,66 @@ func TestHandleRead_WithLocalImage(t *testing.T) {
 	srv.mux.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "fake-png", w.Body.String())
+}
+
+func TestInstallable(t *testing.T) {
+	docs := []document.Document{{ID: "a.md", Title: "Test", Contents: "hi\n", Updated: time.Now()}}
+	srv := newTestServer(t, []string{t.TempDir()}, docs)
+
+	get := func(t *testing.T, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		srv.mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		require.Equal(t, http.StatusOK, w.Code, path)
+		return w
+	}
+	linked := func(t *testing.T, page, rel string) string {
+		t.Helper()
+		m := regexp.MustCompile(`<link rel="` + rel + `" href="([^"]+)"`).FindStringSubmatch(get(t, page).Body.String())
+		require.NotNil(t, m, "no %s link in %s", rel, page)
+		return m[1]
+	}
+	iconSize := func(t *testing.T, path string) string {
+		t.Helper()
+		w := get(t, path)
+		assert.Equal(t, "image/png", w.Header().Get("Content-Type"))
+		cfg, err := png.DecodeConfig(bytes.NewReader(w.Body.Bytes()))
+		require.NoError(t, err)
+		return fmt.Sprintf("%dx%d", cfg.Width, cfg.Height)
+	}
+
+	for _, page := range []string{"/", "/search?q=hi", "/read/a.md"} {
+		t.Run(page, func(t *testing.T) {
+			assert.Equal(t, "180x180", iconSize(t, linked(t, page, "apple-touch-icon")))
+
+			w := get(t, linked(t, page, "manifest"))
+			assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+			var manifest struct {
+				Name     string `json:"name"`
+				StartURL string `json:"start_url"`
+				Display  string `json:"display"`
+				Icons    []struct {
+					Src     string `json:"src"`
+					Sizes   string `json:"sizes"`
+					Purpose string `json:"purpose"`
+				} `json:"icons"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &manifest))
+			assert.NotEmpty(t, manifest.Name)
+			assert.Equal(t, "standalone", manifest.Display)
+			get(t, manifest.StartURL)
+
+			var sizes []string
+			for _, icon := range manifest.Icons {
+				assert.Equal(t, icon.Sizes, iconSize(t, icon.Src), icon.Src)
+				if icon.Purpose != "maskable" {
+					sizes = append(sizes, icon.Sizes)
+				}
+			}
+			// Chrome needs both sizes to offer the installation.
+			assert.Subset(t, sizes, []string{"192x192", "512x512"})
+		})
+	}
 }
 
 func newTestServer(t *testing.T, docDirs []string, docs []document.Document) *Server {

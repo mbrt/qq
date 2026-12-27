@@ -47,6 +47,15 @@ qq serve --port 8080
 
 Then open http://localhost:8080 in your browser.
 
+### Install the web UI on a phone
+
+To install qq as an app, serve it over HTTPS and open it on the phone:
+
+- **Android (Chrome)**: open the menu and tap **Add to Home screen**.
+- **iOS (Safari)**: open the share menu and tap **Add to Home Screen**.
+
+The app needs a connection to the server. It does not work offline.
+
 ## Design
 
 See [docs/design.md](docs/design.md) for the full design document.
